@@ -24,7 +24,7 @@
 
 ![风景模拟器主视觉](src/assets/menu-bg.webp)
 
-**快速导航：** [本地运行](#本地运行) · [操作](#操作) · [部署](#部署到-github-pages) · [技术栈](#技术栈) · [素材与许可证](#素材与许可证)
+**快速导航：** [本地运行](#本地运行) · [操作](#操作) · [技术栈](#技术栈) · [素材与许可证](#素材与许可证)
 
 ## 本地运行
 
@@ -88,13 +88,13 @@ npm run preview    # 本地预览生产包：http://localhost:4173/
 
 | 路径                                         | 说明                                 |
 | ------------------------------------------ | ---------------------------------- |
-| [`source/src/game`](./src/game)                   | 3D 场景、玩法、物理、植被、天气等核心代码             |
-| [`source/src/ui`](./src/ui)                       | React 界面（像素风菜单 / HUD / 设置 / 音乐播放器） |
-| [`source/src/assets`](./src/assets)               | 字体单文件子集与菜单静态背景图（由 Vite 处理）         |
-| [`source/public/assets`](./public/assets)         | 运行时贴图、音乐（贴图已压缩为 WebP）              |
-| [`source/public/fonts`](./public/fonts)           | 字体许可证（OFL.txt）                     |
-| [`source/source/tools`](./tools)                         | 截图 / 性能 / 布局探针脚本（不进构建产物）           |
-| [`source/scripts`](./scripts)                     | 素材预处理脚本                            |
+| [`source/src/game`](./source/src/game)                   | 3D 场景、玩法、物理、植被、天气等核心代码             |
+| [`source/src/ui`](./source/src/ui)                       | React 界面（像素风菜单 / HUD / 设置 / 音乐播放器） |
+| [`source/src/assets`](./source/src/assets)               | 字体单文件子集与菜单静态背景图（由 Vite 处理）         |
+| [`source/public/assets`](./source/public/assets)         | 运行时贴图、音乐（贴图已压缩为 WebP）              |
+| [`source/public/fonts`](./source/public/fonts)           | 字体许可证（OFL.txt）                     |
+| [`source/source/tools`](./source/tools)                         | 截图 / 性能 / 布局探针脚本（不进构建产物）           |
+| [`source/scripts`](./source/scripts)                     | 素材预处理脚本                            |
 | [`.github/workflows`](./.github/workflows) | GitHub Pages 自动部署工作流               |
 
 
