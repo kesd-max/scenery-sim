@@ -1,0 +1,1073 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<link rel="icon" href="data:," />
+<title>植被「纸片感」对比</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0e12; }
+  #c { display: block; width: 100vw; height: 100vh; }
+  .ui {
+    position: fixed; z-index: 10; color: #eef4ea;
+    font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+    pointer-events: none; user-select: none;
+  }
+  .ui.top-left { left: 22px; top: 18px; }
+  .title { font-size: 19px; font-weight: 700; letter-spacing: 0.5px; }
+  .sub { margin-top: 5px; font-size: 12px; color: #a8b7ab; }
+  .ui.top-right {
+    right: 18px; top: 16px; display: flex; gap: 10px; flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .group {
+    display: flex; gap: 4px; padding: 4px; border-radius: 10px;
+    background: rgba(12, 18, 22, 0.62); border: 1px solid rgba(255,255,255,0.10);
+  }
+  .ui button {
+    pointer-events: auto; cursor: pointer; border: 0; border-radius: 7px;
+    padding: 7px 12px; font-size: 12.5px; color: #dbe6da;
+    background: transparent; transition: background 0.15s, color 0.15s;
+    font-family: inherit;
+  }
+  .ui button:hover { background: rgba(255,255,255,0.09); }
+  .ui button.on { background: #d9e8c8; color: #1b2417; font-weight: 700; }
+  .ui.bottom {
+    left: 0; right: 0; bottom: 16px; display: flex; gap: 26px;
+    justify-content: center; font-size: 12px;
+  }
+  .tag { padding: 7px 13px; border-radius: 999px; background: rgba(12,18,22,0.62); border: 1px solid rgba(255,255,255,0.10); }
+  .tag i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 7px; }
+  .tag.current i { background: #d98a6a; }
+  .tag.improved i { background: #9fdd78; }
+</style>
+<script type="importmap">
+  { "imports": { "three": "/node_modules/three/build/three.module.js" } }
+</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div class="ui top-left">
+  <div class="title">植被「纸片感」对比</div>
+  <div class="sub">拖动旋转 · 滚轮缩放</div>
+</div>
+
+<div class="ui top-right">
+  <div class="group">
+    <button data-mode="both" class="on">并排</button>
+    <button data-mode="current">仅当前</button>
+    <button data-mode="improved">仅建议</button>
+  </div>
+  <div class="group">
+    <button id="viewTreeBtn" class="on">看树</button>
+    <button id="viewFlowerBtn">看花</button>
+  </div>
+  <div class="group">
+    <button id="swayBtn" class="on">自动摆动</button>
+    <button id="wireBtn">显示结构</button>
+  </div>
+</div>
+
+<div class="ui bottom">
+  <span class="tag current"><i></i>当前：单层 billboard · 单面草叶 · 圆盘花</span>
+  <span class="tag improved"><i></i>建议：交叉面片 · 折叶草 · 分层花瓣</span>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+
+// ---------------------------------------------------------------- 基础工具
+
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+// ---------------------------------------------------------------- 渲染器 / 场景
+
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.02;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x9fb7c9);
+scene.fog = new THREE.Fog(0x9fb7c9, 24, 58);
+
+const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 200);
+const target = new THREE.Vector3(0, 2.35, 0);
+let baseTheta = 0.0;
+let phi = 1.18;
+let radius = 12.6;
+let sway = true;
+let viewMode = 'tree';
+
+const TREE_CAM = { ty: 2.35, tz: 0, radius: 12.6, phi: 1.18 };
+const FLOWER_CAM = { ty: 0.8, tz: 3.7, radius: 3.0, phi: 1.3 };
+
+function placeCamera(time) {
+  const theta = baseTheta + (sway ? Math.sin(time * 0.5) * 0.42 : 0);
+  const sp = Math.sin(phi);
+  const cp = Math.cos(phi);
+  camera.position.set(
+    target.x + radius * sp * Math.sin(theta),
+    target.y + radius * cp,
+    target.z + radius * sp * Math.cos(theta),
+  );
+  camera.lookAt(target);
+}
+
+// 简单轨道控制：拖拽 + 滚轮
+let dragging = false;
+let lastX = 0;
+let lastY = 0;
+canvas.addEventListener('pointerdown', (e) => {
+  dragging = true; lastX = e.clientX; lastY = e.clientY;
+  canvas.setPointerCapture(e.pointerId);
+});
+canvas.addEventListener('pointermove', (e) => {
+  if (!dragging) return;
+  const dx = e.clientX - lastX;
+  const dy = e.clientY - lastY;
+  lastX = e.clientX; lastY = e.clientY;
+  baseTheta -= dx * 0.005;
+  phi = clamp(phi - dy * 0.004, 0.62, 1.46);
+});
+const stopDrag = () => { dragging = false; };
+canvas.addEventListener('pointerup', stopDrag);
+canvas.addEventListener('pointercancel', stopDrag);
+canvas.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  radius = clamp(radius * (1 + Math.sign(e.deltaY) * 0.075), 5.5, 26);
+}, { passive: false });
+
+// ---------------------------------------------------------------- 光照
+
+scene.add(new THREE.AmbientLight(0xaebfa4, 0.34));
+scene.add(new THREE.HemisphereLight(0xd2e4ff, 0x4d5942, 1.28));
+const sun = new THREE.DirectionalLight(0xfff0d4, 2.85);
+sun.position.set(5, 14, 10);
+scene.add(sun);
+const rim = new THREE.DirectionalLight(0xbcd6ff, 1.0);
+rim.position.set(-8, 7, -10);
+scene.add(rim);
+
+// ---------------------------------------------------------------- 地面
+
+function groundTexture() {
+  const S = 256;
+  const c = document.createElement('canvas');
+  c.width = c.height = S;
+  const g = c.getContext('2d');
+  g.fillStyle = '#46543a';
+  g.fillRect(0, 0, S, S);
+  const rnd = mulberry32(99);
+  for (let i = 0; i < 2600; i++) {
+    const x = rnd() * S, y = rnd() * S;
+    const r = 1 + rnd() * 4;
+    const l = 26 + rnd() * 26;
+    g.fillStyle = `rgba(${(l + 14) | 0},${(l + 24) | 0},${(l - 6) | 0},0.32)`;
+    g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(26, 26);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  return tex;
+}
+
+const ground = new THREE.Mesh(
+  new THREE.PlaneGeometry(240, 240),
+  new THREE.MeshStandardMaterial({ map: groundTexture(), roughness: 0.96, metalness: 0 }),
+);
+ground.rotation.x = -Math.PI / 2;
+scene.add(ground);
+
+function contactShadow(radiusM) {
+  const S = 128;
+  const c = document.createElement('canvas');
+  c.width = c.height = S;
+  const g = c.getContext('2d');
+  const grd = g.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
+  grd.addColorStop(0, 'rgba(0,0,0,0.42)');
+  grd.addColorStop(0.55, 'rgba(0,0,0,0.18)');
+  grd.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = grd;
+  g.fillRect(0, 0, S, S);
+  const tex = new THREE.CanvasTexture(c);
+  const mesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(radiusM * 2, radiusM * 2),
+    new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }),
+  );
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.position.y = 0.012;
+  return mesh;
+}
+
+// ---------------------------------------------------------------- 叶图集（程序化）
+
+function leafAtlas() {
+  const S = 512;
+  const cell = S / 2;
+  const c = document.createElement('canvas');
+  c.width = c.height = S;
+  const g = c.getContext('2d');
+  const rnd = mulberry32(2024);
+
+  for (let cy = 0; cy < 2; cy++) {
+    for (let cx = 0; cx < 2; cx++) {
+      const ox = cx * cell;
+      const oy = cy * cell;
+      // 每个图集格画 5 簇叶团，簇间留空 → 卡片轮廓是"枝条上的叶簇"而不是圆盘
+      const clusters = [];
+      for (let k = 0; k < 5; k++) {
+        clusters.push({
+          x: ox + cell * (0.24 + rnd() * 0.52),
+          y: oy + cell * (0.24 + rnd() * 0.52),
+          r: cell * (0.10 + rnd() * 0.10),
+        });
+      }
+      for (const cl of clusters) {
+        const nLeaves = 26 + ((rnd() * 10) | 0);
+        for (let i = 0; i < nLeaves; i++) {
+          const a = rnd() * Math.PI * 2;
+          const r = Math.pow(rnd(), 0.5) * cl.r;
+          const x = cl.x + Math.cos(a) * r;
+          const y = cl.y + Math.sin(a) * r;
+          const ang = rnd() * Math.PI * 2;
+          const lw = 2.5 + rnd() * 4.5;
+          const lh = lw * (1.5 + rnd() * 1.2);
+          const t = rnd();
+          const gr = 58 + t * 98;
+          const rd = 22 + t * 46;
+          const bl = 16 + t * 32;
+          g.save();
+          g.translate(x, y);
+          g.rotate(ang);
+          const grd = g.createLinearGradient(0, -lh / 2, 0, lh / 2);
+          grd.addColorStop(0, `rgb(${(rd * 0.55) | 0},${(gr * 0.55) | 0},${(bl * 0.55) | 0})`);
+          grd.addColorStop(1, `rgb(${rd | 0},${gr | 0},${bl | 0})`);
+          g.fillStyle = grd;
+          g.beginPath();
+          g.ellipse(0, 0, lw, lh / 2, 0, 0, Math.PI * 2);
+          g.fill();
+          g.strokeStyle = 'rgba(10,22,8,0.35)';
+          g.lineWidth = 1;
+          g.stroke();
+          g.restore();
+        }
+      }
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  return tex;
+}
+
+const leafTex = leafAtlas();
+
+function leafMaterial() {
+  return new THREE.MeshStandardMaterial({
+    map: leafTex,
+    alphaTest: 0.42,
+    side: THREE.DoubleSide,
+    roughness: 0.85,
+    metalness: 0,
+    vertexColors: true,
+  });
+}
+
+// 当前做法：单层卡片 + 视图空间 billboard 展开
+const leafMatBillboard = leafMaterial();
+leafMatBillboard.onBeforeCompile = (shader) => {
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', '#include <common>\nattribute vec2 aCorner;')
+    .replace('#include <project_vertex>', `
+      vec4 mvPosition = vec4(transformed, 1.0);
+      #ifdef USE_INSTANCING
+        mvPosition = instanceMatrix * mvPosition;
+      #endif
+      mvPosition = modelViewMatrix * mvPosition;
+      mvPosition.xy += aCorner;
+      gl_Position = projectionMatrix * mvPosition;
+    `);
+};
+leafMatBillboard.customProgramCacheKey = () => 'demo-leaf-billboard';
+
+// 建议做法：交叉面片，几何本身就有朝向
+const leafMatCrossed = leafMaterial();
+
+// ---------------------------------------------------------------- 树冠卡片布局（两侧共用）
+
+function buildCardLayout() {
+  const rnd = mulberry32(777);
+  const cards = [];
+  const cy = 3.55;
+  const rx = 1.95;
+  const ry = 1.5;
+  const rz = 1.95;
+
+  for (let i = 0; i < 150; i++) {
+    const u = rnd() * 2 - 1;
+    const a = rnd() * Math.PI * 2;
+    const s = Math.sqrt(1 - u * u);
+    const dir = new THREE.Vector3(s * Math.cos(a), u, s * Math.sin(a));
+    const rr = 0.6 + 0.4 * Math.sqrt(rnd());
+    const pos = new THREE.Vector3(dir.x * rx * rr, cy + dir.y * ry * rr, dir.z * rz * rr);
+    const nrm = new THREE.Vector3(dir.x / rx, dir.y / ry, dir.z / rz).normalize();
+    cards.push({
+      pos,
+      nrm,
+      size: 0.85 + rnd() * 0.62,
+      cell: (rnd() * 4) | 0,
+      roll: rnd() * Math.PI * 2,
+      tint: 0.86 + rnd() * 0.28,
+    });
+  }
+  return cards;
+}
+
+const cards = buildCardLayout();
+
+const UV_MARGIN = 0.02;
+
+function pushQuad(pos, nrm, uv, col, idx, center, ax, ay, normal, size, u0, v0, tint) {
+  const base = pos.length / 3;
+  const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+  for (const [sx, sy] of corners) {
+    pos.push(
+      center.x + ax.x * sx * size * 0.5 + ay.x * sy * size * 0.5,
+      center.y + ax.y * sx * size * 0.5 + ay.y * sy * size * 0.5,
+      center.z + ax.z * sx * size * 0.5 + ay.z * sy * size * 0.5,
+    );
+    nrm.push(normal.x, normal.y, normal.z);
+    uv.push(
+      u0 + UV_MARGIN + (sx * 0.5 + 0.5) * (0.5 - UV_MARGIN * 2),
+      v0 + UV_MARGIN + (sy * 0.5 + 0.5) * (0.5 - UV_MARGIN * 2),
+    );
+    col.push(tint, tint, tint);
+  }
+  idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+}
+
+// 单层 billboard 卡片：position 全是卡片中心，靠 aCorner 在视图空间展开
+function buildBillboardCards(cardList) {
+  const pos = [], nrm = [], uv = [], col = [], corners = [], idx = [];
+  for (const card of cardList) {
+    const cellX = card.cell % 2;
+    const cellY = (card.cell / 2) | 0;
+    const u0 = cellX * 0.5;
+    const v0 = cellY * 0.5;
+    const cr = Math.cos(card.roll);
+    const sr = Math.sin(card.roll);
+    const base = pos.length / 3;
+    const quad = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]];
+
+    for (const [lx, ly] of quad) {
+      pos.push(card.pos.x, card.pos.y, card.pos.z);
+      nrm.push(card.nrm.x, card.nrm.y, card.nrm.z);
+      corners.push(
+        (lx * cr - ly * sr) * card.size,
+        (lx * sr + ly * cr) * card.size,
+      );
+      uv.push(
+        u0 + UV_MARGIN + (lx + 0.5) * (0.5 - UV_MARGIN * 2),
+        v0 + UV_MARGIN + (ly + 0.5) * (0.5 - UV_MARGIN * 2),
+      );
+      col.push(card.tint, card.tint, card.tint);
+    }
+    idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  }
+
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setAttribute('aCorner', new THREE.Float32BufferAttribute(corners, 2));
+  g.setIndex(idx);
+  g.computeBoundingSphere();
+  return g;
+}
+
+// 交叉面片：每张卡两片，一片沿切平面、一片转过 90°，真实朝向、真实法线
+function buildCrossedCards(cardList) {
+  const pos = [], nrm = [], uv = [], col = [], idx = [];
+  const up = new THREE.Vector3(0, 1, 0);
+
+  for (const card of cardList) {
+    const cellX = card.cell % 2;
+    const cellY = (card.cell / 2) | 0;
+    const u0 = cellX * 0.5;
+    const v0 = cellY * 0.5;
+    const n = card.nrm;
+
+    let t1 = new THREE.Vector3().crossVectors(n, up);
+    if (t1.lengthSq() < 1e-6) t1.set(1, 0, 0);
+    t1.normalize();
+    const t2 = new THREE.Vector3().crossVectors(n, t1).normalize();
+
+    const cr = Math.cos(card.roll);
+    const sr = Math.sin(card.roll);
+
+    // 平面 A：切平面 (t1, t2)，法线 = n
+    const a1 = t1.clone().multiplyScalar(cr).addScaledVector(t2, sr);
+    const a2 = t2.clone().multiplyScalar(cr).addScaledVector(t1, -sr);
+    pushQuad(pos, nrm, uv, col, idx, card.pos, a1, a2, n, card.size, u0, v0, card.tint);
+
+    // 平面 B：绕 a1 转 90°，由 (t1, n) 张成，法线 = t2
+    const b1 = t1.clone();
+    const b2 = n.clone();
+    const bn = new THREE.Vector3().crossVectors(b1, b2).normalize();
+    pushQuad(pos, nrm, uv, col, idx, card.pos, b1, b2, bn, card.size, u0, v0, card.tint);
+  }
+
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(idx);
+  g.computeBoundingSphere();
+  return g;
+}
+
+// ---------------------------------------------------------------- 草丛
+
+const tuftSpots = (() => {
+  const rnd = mulberry32(4242);
+  const spots = [];
+  for (let i = 0; i < 84; i++) {
+    const a = rnd() * Math.PI * 2;
+    const r = 1.0 + Math.sqrt(rnd()) * 2.6;
+    spots.push({
+      x: Math.cos(a) * r,
+      z: Math.sin(a) * r,
+      s: 0.85 + rnd() * 0.55,
+      yaw: rnd() * Math.PI * 2,
+      seed: (rnd() * 1e9) | 0,
+    });
+  }
+  return spots;
+})();
+
+function pushGrassVert(pos, nrm, col, x, y, z, nx, ny, nz, c) {
+  pos.push(x, y, z);
+  const len = Math.hypot(nx, ny, nz) || 1;
+  nrm.push(nx / len, ny / len, nz / len);
+  col.push(c[0], c[1], c[2]);
+}
+
+/**
+ * folded=false：当前做法，每片叶是一条单面 ribbon（2 顶点/层）。
+ * folded=true ：建议做法，叶面沿中脉折成浅 V（3 顶点/层），
+ *               左右两半法线分别外倾，受光时出现明暗转折。
+ */
+function buildGrassGeometry(folded) {
+  const pos = [], nrm = [], col = [], idx = [];
+  const bladeCount = folded ? 13 : 8;
+  /** 正反两份同法线三角形：双面叶片两侧受光一致，不靠 DoubleSide 翻面 */
+  const tri = (a, b, c) => { idx.push(a, b, c, a, c, b); };
+
+  for (const spot of tuftSpots) {
+    const rnd = mulberry32(spot.seed);
+    const yaw = spot.yaw;
+    const scale = spot.s;
+
+    for (let b = 0; b < bladeCount; b++) {
+      const ang = yaw + (b / bladeCount) * Math.PI * 2 + (rnd() - 0.5) * 0.55;
+      const ca = Math.cos(ang);
+      const sa = Math.sin(ang);
+      const sx = ca, sz = sa;      // 叶宽方向
+      const fx = -sa, fz = ca;     // 弯曲方向
+      const lean = 0.10 + rnd() * 0.34;
+      const h = (0.30 + rnd() * 0.34) * scale;
+      const w = ((folded ? 0.050 : 0.036) + rnd() * 0.018) * scale;
+      const bx = spot.x + (rnd() - 0.5) * 0.16;
+      const bz = spot.z + (rnd() - 0.5) * 0.16;
+
+      const shade = 0.85 + rnd() * 0.35;
+      const warm = 0.92 + rnd() * 0.22;
+      const ridge = folded ? (0.016 + rnd() * 0.012) * scale : 0;
+      const vBase = pos.length / 3;
+      const tiers = [0, 0.42, 0.78];
+
+      for (const t of tiers) {
+        const bend = lean * t * t * scale;
+        const y = t * h;
+        const cx = bx + fx * bend;
+        const cz = bz + fz * bend;
+        const half = w * (1 - 0.42 * t);
+        const g = t;
+        const c = [
+          (0.06 + (0.20 - 0.06) * g) * shade * warm,
+          (0.13 + (0.36 - 0.13) * g) * shade,
+          (0.045 + (0.11 - 0.045) * g) * shade,
+        ];
+
+        if (!folded) {
+          pushGrassVert(pos, nrm, col, cx - sx * half, y, cz - sz * half,
+            -sx * 0.22 + fx * 0.18, 0.95, -sz * 0.22 + fz * 0.18, c);
+          pushGrassVert(pos, nrm, col, cx + sx * half, y, cz + sz * half,
+            sx * 0.22 + fx * 0.18, 0.95, sz * 0.22 + fz * 0.18, c);
+        } else {
+          const ridgeY = y + ridge * (1 - 0.3 * t);
+          pushGrassVert(pos, nrm, col, cx - sx * half, y, cz - sz * half,
+            -sx * 0.80 + fx * 0.15, 0.55, -sz * 0.80 + fz * 0.15, c);
+          pushGrassVert(pos, nrm, col, cx + fx * ridge * 0.4, ridgeY, cz + fz * ridge * 0.4,
+            fx * 0.35, 0.92, fz * 0.35, c);
+          pushGrassVert(pos, nrm, col, cx + sx * half, y, cz + sz * half,
+            sx * 0.80 + fx * 0.15, 0.55, sz * 0.80 + fz * 0.15, c);
+        }
+      }
+
+      const tipBend = lean * scale;
+      const tipC = [0.20 * shade * warm, 0.34 * shade, 0.10 * shade];
+      pushGrassVert(pos, nrm, col,
+        bx + fx * tipBend, h, bz + fz * tipBend,
+        fx * 0.4, 0.9, fz * 0.4, tipC);
+      const tip = pos.length / 3 - 1;
+
+      if (!folded) {
+        const L0 = vBase, R0 = vBase + 1;
+        const L1 = vBase + 2, R1 = vBase + 3;
+        const L2 = vBase + 4, R2 = vBase + 5;
+        tri(L0, R0, L1); tri(R0, R1, L1);
+        tri(L1, R1, L2); tri(R1, R2, L2);
+        tri(L2, R2, tip);
+      } else {
+        for (let ti = 0; ti < 2; ti++) {
+          const a = vBase + ti * 3;
+          const b = vBase + (ti + 1) * 3;
+          tri(a, a + 1, b); tri(a + 1, b + 1, b);
+          tri(a + 1, a + 2, b + 1); tri(a + 2, b + 2, b + 1);
+        }
+        const a = vBase + 6;
+        tri(a, a + 1, tip); tri(a + 1, a + 2, tip);
+      }
+    }
+  }
+
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(idx);
+  g.computeBoundingSphere();
+  return g;
+}
+
+const grassMat = new THREE.MeshStandardMaterial({
+  vertexColors: true,
+  side: THREE.FrontSide,
+  roughness: 0.92,
+  metalness: 0,
+});
+
+// ---------------------------------------------------------------- 花
+
+const flowerMat = new THREE.MeshStandardMaterial({
+  vertexColors: true,
+  side: THREE.FrontSide,
+  roughness: 0.6,
+  metalness: 0,
+});
+
+const FLOWER_PALETTES = [
+  [0.52, 0.28, 0.85], // 紫
+  [0.88, 0.88, 0.82], // 白
+  [0.92, 0.66, 0.16], // 金黄
+  [0.90, 0.40, 0.52], // 粉
+];
+
+const STEM_COLOR = [0.05, 0.13, 0.05];
+
+function pushTri2(idx, a, b, c) {
+  idx.push(a, b, c, a, c, b);
+}
+
+function pushFlowerVert(pos, nrm, col, x, y, z, nx, ny, nz, c) {
+  pos.push(x, y, z);
+  const l = Math.hypot(nx, ny, nz) || 1;
+  nrm.push(nx / l, ny / l, nz / l);
+  col.push(c[0], c[1], c[2]);
+}
+
+function addStem(pos, nrm, col, idx, x, z, topY) {
+  const w = 0.011;
+  for (const [ox, oz] of [[1, 0], [0, 1]]) {
+    const base = pos.length / 3;
+    const pts = [
+      [x - ox * w, 0, z - oz * w],
+      [x + ox * w, 0, z + oz * w],
+      [x + ox * w, topY, z + oz * w],
+      [x - ox * w, topY, z - oz * w],
+    ];
+    for (const [px, py, pz] of pts) {
+      pos.push(px, py, pz);
+      nrm.push(ox, 0.15, oz);
+      col.push(STEM_COLOR[0], STEM_COLOR[1], STEM_COLOR[2]);
+    }
+    pushTri2(idx, base, base + 1, base + 2);
+    pushTri2(idx, base, base + 2, base + 3);
+  }
+}
+
+function addBasalLeaf(pos, nrm, col, idx, x, z, ang, len) {
+  const ca = Math.cos(ang);
+  const sa = Math.sin(ang);
+  const w = 0.035;
+  const base = pos.length / 3;
+  pos.push(
+    x - sa * w, 0.012, z + ca * w,
+    x + sa * w, 0.012, z - ca * w,
+    x + ca * len, 0.08 + len * 0.35, z + sa * len,
+  );
+  nrm.push(0, 1, 0, 0, 1, 0, ca * 0.3, 0.9, sa * 0.3);
+  col.push(
+    0.045, 0.12, 0.038,
+    0.045, 0.12, 0.038,
+    0.11, 0.22, 0.06,
+  );
+  pushTri2(idx, base, base + 1, base + 2);
+}
+
+/** 当前做法：5 段扇形拼成的一片圆盘（整朵花只有一个面）。 */
+function addDiscBloom(pos, nrm, col, idx, cx, cy, cz, r, tiltX, tiltZ, color, rnd) {
+  const segs = 5;
+  const cIdx = pos.length / 3;
+  pos.push(cx, cy, cz);
+  const cnx = tiltX * 0.5;
+  const cny = 0.88;
+  const cnz = tiltZ * 0.5;
+  const cnl = Math.hypot(cnx, cny, cnz);
+  nrm.push(cnx / cnl, cny / cnl, cnz / cnl);
+  col.push(color[0] * 0.72, color[1] * 0.72, color[2] * 0.72);
+
+  for (let i = 0; i <= segs; i++) {
+    const a = (i / segs) * Math.PI * 2;
+    const pr = r * (0.85 + 0.25 * Math.sin(i * 2.3));
+    const px = Math.cos(a) * pr;
+    const pz = Math.sin(a) * pr;
+    const py = r * 0.26 + px * tiltX + pz * tiltZ;
+    const k = 0.94 + rnd() * 0.12;
+    pos.push(cx + px, cy + py, cz + pz);
+    const nx = Math.cos(a) * 0.35 + tiltX * 0.4;
+    const nz = Math.sin(a) * 0.35 + tiltZ * 0.4;
+    const nl = Math.hypot(nx, 0.85, nz);
+    nrm.push(nx / nl, 0.85 / nl, nz / nl);
+    col.push(color[0] * k, color[1] * k, color[2] * k);
+  }
+  for (let i = 0; i < segs; i++) {
+    pushTri2(idx, cIdx, cIdx + 1 + i, cIdx + 2 + i);
+  }
+}
+
+/**
+ * 建议做法：单片弯曲花瓣（3 个长度站位 × 左/中/右）。
+ * 中脉微抬、两侧上翘成浅杯，法线随左右半边外倾 → 受光有转折。
+ */
+function addPetal(pos, nrm, col, idx, cx, cy, cz, angle, rBase, rTip, halfW, lift, color, rnd) {
+  const lx = Math.cos(angle);
+  const lz = Math.sin(angle);
+  const wx = -lz;
+  const wz = lx;
+  const tilt = (rnd() - 0.5) * 0.35;
+  let nx = lx * tilt * 0.5;
+  let ny = 1;
+  let nz = lz * tilt * 0.5;
+  const nl = Math.hypot(nx, ny, nz);
+  nx /= nl; ny /= nl; nz /= nl;
+
+  const base = pos.length / 3;
+  for (const t of [0.18, 0.62, 1.0]) {
+    const radial = rBase + (rTip - rBase) * t;
+    const px = cx + lx * radial;
+    const pz = cz + lz * radial;
+    const prof = Math.sin(Math.PI * Math.min(1, t * 1.03));
+    const hw = halfW * (0.42 + 0.72 * Math.pow(prof, 0.8)) * (1 - 0.1 * t);
+    const yBase = cy + (rTip - rBase) * 0.18 * t * t;
+    const yEdge = yBase + lift * (0.30 + 0.70 * t);
+    const midLift = lift * 0.18;
+    const k = 0.78 + 0.30 * t;
+
+    pushFlowerVert(pos, nrm, col,
+      px - wx * hw, yEdge, pz - wz * hw,
+      nx * 0.8 - wx * 0.55 + lx * 0.22, ny * 0.8, nz * 0.8 - wz * 0.55 + lz * 0.22,
+      [color[0] * k * 0.94, color[1] * k * 0.94, color[2] * k * 0.94]);
+    pushFlowerVert(pos, nrm, col,
+      px + nx * midLift, yBase + midLift, pz + nz * midLift,
+      nx * 0.95 + lx * 0.28, ny * 0.95, nz * 0.95 + lz * 0.28,
+      [color[0] * k, color[1] * k, color[2] * k]);
+    pushFlowerVert(pos, nrm, col,
+      px + wx * hw, yEdge, pz + wz * hw,
+      nx * 0.8 + wx * 0.55 + lx * 0.22, ny * 0.8, nz * 0.8 + wz * 0.55 + lz * 0.22,
+      [color[0] * k * 0.94, color[1] * k * 0.94, color[2] * k * 0.94]);
+  }
+
+  for (let si = 0; si < 2; si++) {
+    const a = base + si * 3;
+    const b = base + (si + 1) * 3;
+    pushTri2(idx, a, a + 1, b);
+    pushTri2(idx, a + 1, b + 1, b);
+    pushTri2(idx, a + 1, a + 2, b + 1);
+    pushTri2(idx, a + 2, b + 2, b + 1);
+  }
+}
+
+/** 建议做法：两层花瓣（6 外 + 5 内）+ 花心。 */
+function addPetalBloom(pos, nrm, col, idx, cx, cy, cz, r, color, rnd) {
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2 + (rnd() - 0.5) * 0.22;
+    addPetal(pos, nrm, col, idx, cx, cy, cz, a,
+      r * 0.26, r, r * 0.32, r * 0.20, color, rnd);
+  }
+  for (let i = 0; i < 5; i++) {
+    const a = (i / 5) * Math.PI * 2 + 0.55 + (rnd() - 0.5) * 0.25;
+    addPetal(pos, nrm, col, idx, cx, cy + r * 0.07, cz, a,
+      r * 0.12, r * 0.64, r * 0.24, r * 0.16, color, rnd);
+  }
+  addDiscBloom(pos, nrm, col, idx, cx, cy + r * 0.12, cz, r * 0.22, 0, 0, [0.90, 0.62, 0.12], rnd);
+}
+
+const flowerSpots = (() => {
+  const rnd = mulberry32(606);
+  const spots = [];
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2 + (rnd() - 0.5) * 0.4;
+    const r = 1.35 + Math.sqrt(rnd()) * 1.8;
+    spots.push({
+      x: Math.cos(a) * r,
+      z: Math.sin(a) * r,
+      s: 1.0 + rnd() * 0.35,
+      palette: (rnd() * FLOWER_PALETTES.length) | 0,
+      seed: (rnd() * 1e9) | 0,
+    });
+  }
+  return spots;
+})();
+
+function buildFlowers(withPetals, spots) {
+  const pos = [], nrm = [], col = [], idx = [];
+
+  for (const spot of spots) {
+    const rnd = mulberry32(spot.seed);
+    const scale = spot.s;
+    const palette = FLOWER_PALETTES[spot.palette % FLOWER_PALETTES.length];
+
+    for (let l = 0; l < 3; l++) {
+      addBasalLeaf(pos, nrm, col, idx, spot.x, spot.z,
+        rnd() * Math.PI * 2, (0.22 + rnd() * 0.12) * scale);
+    }
+
+    const nBlooms = 3 + ((rnd() * 3) | 0);
+    for (let b = 0; b < nBlooms; b++) {
+      const bx = spot.x + (rnd() - 0.5) * 0.22 * scale;
+      const bz = spot.z + (rnd() - 0.5) * 0.22 * scale;
+      const stemH = (0.34 + rnd() * 0.26) * scale;
+      addStem(pos, nrm, col, idx, bx, bz, stemH);
+
+      const r = (0.13 + rnd() * 0.045) * scale;
+      const color = palette.map((c) => c * (0.92 + rnd() * 0.16));
+      if (withPetals) {
+        addPetalBloom(pos, nrm, col, idx, bx, stemH, bz, r, color, rnd);
+      } else {
+        addDiscBloom(pos, nrm, col, idx, bx, stemH, bz, r,
+          (rnd() - 0.5) * 0.5, (rnd() - 0.5) * 0.5, color, rnd);
+      }
+    }
+  }
+
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(idx);
+  g.computeBoundingSphere();
+  return g;
+}
+
+// ---------------------------------------------------------------- 树干
+
+function cylinderBetween(a, b, r, mat) {
+  const dir = b.clone().sub(a);
+  const len = dir.length();
+  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.62, r, len, 6), mat);
+  mesh.position.copy(a).addScaledVector(dir, 0.5);
+  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+  return mesh;
+}
+
+const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6f5b45, roughness: 0.95, metalness: 0 });
+
+function buildTrunk() {
+  const group = new THREE.Group();
+  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.24, 3.2, 9), trunkMat);
+  trunk.position.y = 1.6;
+  group.add(trunk);
+
+  const rnd = mulberry32(31);
+  for (let i = 0; i < 6; i++) {
+    const y0 = 2.15 + rnd() * 0.85;
+    const ang = rnd() * Math.PI * 2;
+    const len = 1.0 + rnd() * 0.95;
+    const dir = new THREE.Vector3(
+      Math.cos(ang) * 0.78,
+      0.9 + rnd() * 0.55,
+      Math.sin(ang) * 0.78,
+    ).normalize();
+    const start = new THREE.Vector3(0, y0, 0);
+    group.add(cylinderBetween(start, start.clone().addScaledVector(dir, len), 0.05, trunkMat));
+  }
+  return group;
+}
+
+// ---------------------------------------------------------------- 标签
+
+function roundRect(g, x, y, w, h, r) {
+  g.beginPath();
+  g.moveTo(x + r, y);
+  g.arcTo(x + w, y, x + w, y + h, r);
+  g.arcTo(x + w, y + h, x, y + h, r);
+  g.arcTo(x, y + h, x, y, r);
+  g.arcTo(x, y, x + w, y, r);
+  g.closePath();
+}
+
+function labelSprite(title, sub, accent) {
+  const W = 512, H = 140;
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  g.fillStyle = 'rgba(9,14,18,0.72)';
+  roundRect(g, 6, 16, W - 12, 108, 20);
+  g.fill();
+  g.fillStyle = accent;
+  g.fillRect(26, 52, 5, 36);
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillStyle = '#f2f7ee';
+  g.font = '700 34px "Microsoft YaHei", sans-serif';
+  g.fillText(title, W / 2, 54);
+  g.fillStyle = '#9fb4a3';
+  g.font = '400 23px "Microsoft YaHei", sans-serif';
+  g.fillText(sub, W / 2, 94);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const spr = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: tex, transparent: true, depthTest: false, depthWrite: false,
+  }));
+  spr.scale.set(4.4, 1.2, 1);
+  return spr;
+}
+
+// ---------------------------------------------------------------- 组装两侧
+
+const wireMat = new THREE.LineBasicMaterial({
+  color: 0x9fe870, transparent: true, opacity: 0.85,
+});
+
+function wireFrom(geometry) {
+  const w = new THREE.LineSegments(new THREE.WireframeGeometry(geometry), wireMat);
+  w.visible = false;
+  return w;
+}
+
+// 单层卡片的“结构线”：按切平面画出每张卡的四边形
+function billboardWire(cardList) {
+  const pts = [];
+  const up = new THREE.Vector3(0, 1, 0);
+  for (const card of cardList) {
+    const n = card.nrm;
+    let t1 = new THREE.Vector3().crossVectors(n, up);
+    if (t1.lengthSq() < 1e-6) t1.set(1, 0, 0);
+    t1.normalize();
+    const t2 = new THREE.Vector3().crossVectors(n, t1).normalize();
+    const cr = Math.cos(card.roll), sr = Math.sin(card.roll);
+    const a1 = t1.clone().multiplyScalar(cr).addScaledVector(t2, sr);
+    const a2 = t2.clone().multiplyScalar(cr).addScaledVector(t1, -sr);
+    const h = card.size * 0.5;
+    const p = [
+      card.pos.clone().addScaledVector(a1, -h).addScaledVector(a2, -h),
+      card.pos.clone().addScaledVector(a1, h).addScaledVector(a2, -h),
+      card.pos.clone().addScaledVector(a1, h).addScaledVector(a2, h),
+      card.pos.clone().addScaledVector(a1, -h).addScaledVector(a2, h),
+    ];
+    for (let i = 0; i < 4; i++) {
+      const q = p[i], r = p[(i + 1) % 4];
+      pts.push(q.x, q.y, q.z, r.x, r.y, r.z);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+  const line = new THREE.LineSegments(g, wireMat);
+  line.visible = false;
+  return line;
+}
+
+function buildSide(kind, x, displayName, sub, accent) {
+  const group = new THREE.Group();
+  group.position.x = x;
+
+  group.add(buildTrunk());
+
+  const cardGeo = kind === 'billboard' ? buildBillboardCards(cards) : buildCrossedCards(cards);
+  const leafMesh = new THREE.Mesh(
+    cardGeo,
+    kind === 'billboard' ? leafMatBillboard : leafMatCrossed,
+  );
+  // billboard 卡片的包围球只有卡片中心，必须关掉视锥剔除
+  leafMesh.frustumCulled = kind !== 'billboard';
+  group.add(leafMesh);
+
+  const grassGeo = buildGrassGeometry(kind === 'folded');
+  group.add(new THREE.Mesh(grassGeo, grassMat));
+
+  const flowerGeo = buildFlowers(kind === 'folded', flowerSpots);
+  group.add(new THREE.Mesh(flowerGeo, flowerMat));
+
+  group.add(contactShadow(2.7));
+
+  group.add(wireFrom(grassGeo));
+  group.add(wireFrom(flowerGeo));
+  group.add(kind === 'billboard' ? billboardWire(cards) : wireFrom(cardGeo));
+
+  const label = labelSprite(displayName, sub, accent);
+  label.position.set(0, 5.8, 0);
+  group.add(label);
+
+  scene.add(group);
+  return group;
+}
+
+const sideCurrent = buildSide(
+  'billboard', -3.5,
+  '当前做法', '单层 billboard · 圆盘花', '#d98a6a',
+);
+const sideImproved = buildSide(
+  'folded', 3.5,
+  '建议做法', '交叉面片 · 分层花瓣', '#9fdd78',
+);
+
+// ---------------------------------------------------------------- 花的特写舞台
+
+const flowerStage = new THREE.Group();
+flowerStage.position.set(0, 0, 3.7);
+flowerStage.visible = false;
+scene.add(flowerStage);
+
+function buildStageSpecimen(withPetals, x, title, sub, accent) {
+  const g = new THREE.Group();
+  g.position.x = x;
+
+  const geo = buildFlowers(withPetals, [{ x: 0, z: 0, s: 1.8, palette: 0, seed: 424242 }]);
+  g.add(new THREE.Mesh(geo, flowerMat));
+
+  const shadow = contactShadow(0.85);
+  g.add(shadow);
+
+  const wire = wireFrom(geo);
+  g.add(wire);
+
+  const label = labelSprite(title, sub, accent);
+  label.position.set(0, 1.55, 0);
+  label.scale.set(1.42, 0.39, 1);
+  g.add(label);
+
+  flowerStage.add(g);
+  return g;
+}
+
+const stageCurrentGroup = buildStageSpecimen(false, -0.9, '当前：圆盘花', '一个扇形面片', '#d98a6a');
+const stageImprovedGroup = buildStageSpecimen(true, 0.9, '建议：分层花瓣', '两层弯曲薄片', '#9fdd78');
+
+// ---------------------------------------------------------------- UI
+
+const modeButtons = [...document.querySelectorAll('[data-mode]')];
+let modeFilter = 'both';
+
+function applyModeVisibility() {
+  sideCurrent.visible = modeFilter !== 'improved';
+  sideImproved.visible = modeFilter !== 'current';
+  stageCurrentGroup.visible = modeFilter !== 'improved';
+  stageImprovedGroup.visible = modeFilter !== 'current';
+}
+
+modeButtons.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    modeButtons.forEach((b) => b.classList.toggle('on', b === btn));
+    modeFilter = btn.dataset.mode;
+    applyModeVisibility();
+  });
+});
+
+const viewTreeBtn = document.getElementById('viewTreeBtn');
+const viewFlowerBtn = document.getElementById('viewFlowerBtn');
+
+function setView(mode) {
+  viewMode = mode;
+  const c = mode === 'flower' ? FLOWER_CAM : TREE_CAM;
+  target.set(0, c.ty, c.tz);
+  radius = c.radius;
+  phi = c.phi;
+  baseTheta = 0;
+  flowerStage.visible = mode === 'flower';
+  viewTreeBtn.classList.toggle('on', mode === 'tree');
+  viewFlowerBtn.classList.toggle('on', mode === 'flower');
+}
+
+viewTreeBtn.addEventListener('click', () => setView('tree'));
+viewFlowerBtn.addEventListener('click', () => setView('flower'));
+
+const swayBtn = document.getElementById('swayBtn');
+swayBtn.addEventListener('click', () => {
+  sway = !sway;
+  swayBtn.classList.toggle('on', sway);
+});
+
+const wireBtn = document.getElementById('wireBtn');
+let wireOn = false;
+wireBtn.addEventListener('click', () => {
+  wireOn = !wireOn;
+  wireBtn.classList.toggle('on', wireOn);
+  for (const group of [sideCurrent, sideImproved, flowerStage]) {
+    group.traverse((o) => {
+      if (o.isLineSegments) o.visible = wireOn;
+    });
+  }
+});
+
+// ---------------------------------------------------------------- 主循环
+
+const clock = new THREE.Clock();
+
+function frame() {
+  requestAnimationFrame(frame);
+  const t = clock.getElapsedTime();
+  placeCamera(t);
+  renderer.render(scene, camera);
+}
+frame();
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
+</body>
+</html>

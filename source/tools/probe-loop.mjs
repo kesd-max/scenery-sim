@@ -1,0 +1,18 @@
+import { chromium } from 'playwright-core';
+const browser = await chromium.launch({ executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', headless: true, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const page = await browser.newPage({ viewport: { width: 900, height: 560 } });
+page.on('pageerror', e => console.log('[err]', e.message));
+await page.goto('http://127.0.0.1:5173/', { waitUntil: 'load', timeout: 40000 });
+await page.waitForFunction(() => document.body.innerText.includes('自由模式'), { timeout: 40000 });
+await page.waitForTimeout(2500);
+const read = () => page.evaluate(() => { const f=window.__fps; const s=f?.session; return { vis: document.visibilityState, hidden: document.hidden, running:s?.loop?.running, raf:s?.loop?.rafId, elapsed:s?.loop?.time?.elapsed, state:s?.getSnapshot?.().state, fps:s?.getSnapshot?.().fps }; });
+console.log('menu', await read());
+await page.getByRole('button', { name: /自由模式/ }).click();
+await page.waitForTimeout(1500);
+console.log('free start', await read());
+await page.waitForTimeout(2000);
+console.log('free +2s', await read());
+await page.mouse.click(450, 280);
+await page.waitForTimeout(2000);
+console.log('after click', await read());
+await browser.close();

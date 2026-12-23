@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- 内联空图标：避免浏览器默认请求 /favicon.ico 产生 404（截图验收时会被当成错误） -->
+    <link rel="icon" href="data:," />
+    <!-- 首屏场景贴图提前下载：与物理 wasm / 3D 引擎的加载并行，避免串行等待 -->
+    <!-- TextureLoader 默认 crossOrigin=anonymous；preload 必须同为 anonymous，否则浏览器会再下一次 -->
+    <link rel="preload" as="image" crossorigin="anonymous" href="./assets/textures/pbr/grass/diffuse.webp" />
+    <link rel="preload" as="image" crossorigin="anonymous" href="./assets/textures/pbr/grass/normal.webp" />
+    <link rel="preload" as="image" crossorigin="anonymous" href="./assets/textures/pbr/grass/roughness.webp" />
+    <link rel="preload" as="image" crossorigin="anonymous" href="./assets/textures/pbr/grass/ao.webp" />
+    <link rel="preload" as="image" crossorigin="anonymous" href="./assets/textures/pbr/block/diffuse.webp" />
+    <link rel="preload" as="image" crossorigin="anonymous" href="./assets/textures/pbr/block/normal.webp" />
+    <link rel="preload" as="image" crossorigin="anonymous" href="./assets/textures/pbr/block/roughness.webp" />
+    <link rel="preload" as="image" crossorigin="anonymous" href="./assets/textures/pbr/block/ao.webp" />
+    <title>风景模拟器 · SCENERY SIM</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

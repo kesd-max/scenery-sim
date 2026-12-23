@@ -1,0 +1,27 @@
+# 依赖与构建产物
+node_modules/
+dist/
+
+# 本地缓存
+.vite/
+*.tsbuildinfo
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
+
+# 日志
+*.log
+
+# Agent 工作目录（60+ 张验收截图、探针中间产物、记忆文件；不进版本库）
+.workbuddy/
+
+# 本地素材与备份（体积大或来源不明，仅本地留存，不提交）
+新建文件夹 (3)/
+有动画的模型/
+剧情模式素材/
+
+# tools/ 下的隐藏临时文件（探针草稿、预览截图等）
+tools/.*

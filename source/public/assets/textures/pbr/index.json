@@ -1,0 +1,16 @@
+[
+  {
+    "name": "grass_ground",
+    "base": "assets/textures/pbr/grass/",
+    "hasNormal": true,
+    "hasRoughness": true,
+    "hasAO": true
+  },
+  {
+    "name": "ribbed_block_wall",
+    "base": "assets/textures/pbr/block/",
+    "hasNormal": true,
+    "hasRoughness": true,
+    "hasAO": true
+  }
+]

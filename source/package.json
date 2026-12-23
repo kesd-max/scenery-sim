@@ -1,0 +1,38 @@
+{
+  "name": "scenery-sim",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "WebGL 写实风景模拟器（基于 Three.js + Rapier，实时时间/天气/季节/植被系统）",
+  "scripts": {
+    "dev": "vite",
+    "build": "node tools/check-glsl.mjs && tsc -b && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -b --force",
+    "check-glsl": "node tools/check-glsl.mjs",
+    "textures": "node scripts/prepare-textures.mjs",
+    "assets": "node scripts/prepare-textures.mjs",
+    "music:demo": "node scripts/generate-demo-music.mjs",
+    "diag": "node tools/run.mjs",
+    "shots": "node tools/e2e-shots.mjs",
+    "verify": "node tools/run.mjs && node tools/e2e-flicker.mjs && node tools/e2e-weather.mjs && node tools/e2e-weather-cycle.mjs && node tools/e2e-rain.mjs && node tools/e2e-settings.mjs"
+  },
+  "dependencies": {
+    "@dimforge/rapier3d": "^0.21.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "three": "^0.171.0"
+  },
+  "devDependencies": {
+    "@dimforge/rapier3d-compat": "^0.21.0",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@types/three": "^0.171.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "playwright-core": "^1.65.1",
+    "sharp": "^0.35.6",
+    "typescript": "~5.7.2",
+    "vite": "^6.0.5",
+    "vite-plugin-wasm": "^3.6.0"
+  }
+}
